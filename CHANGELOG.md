@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.7.0 — 2026-09-17
+
+- Aggiunta la pagina Mixer audio per scegliere microfono e uscita fisica, controllare volume/mute degli endpoint e delle singole app tramite sessioni Core Audio e vedere il livello live del microfono.
+- Separato per progetto il percorso del microfono dall’audio desktop: Hub non cattura, monitora o riproduce il microfono nell’uscita usata dalla condivisione Discord.
+- Gli endpoint virtuali Wave Link/Chat Mix/VB-Audio non vengono scelti come configurazione sicura; con il Fifine collegato viene preferito il suo ingresso fisico.
+- Aggiunti schema di routing e avviso quando Wave Link è ancora in esecuzione sull’uscita scelta.
+- Persistite selezioni, volume/mute e volumi per applicazione; endpoint e preferenze vengono riconciliati tramite ID fisico dopo una riconnessione.
+- Hub osserva i dispositivi predefiniti Windows senza modificarli; il cambio resta un’azione esplicita nelle impostazioni di sistema.
+
 ## 0.6.1 — 2026-09-17
 
 - Corretto il collegamento di checkbox e shortcut dell’eco microfono quando Windows rigenera l’ID dell’endpoint audio.

@@ -62,6 +62,27 @@ public sealed class CameraImageProfile
     public override string ToString() => Name;
 }
 public sealed class AudioSetting { public float Volume { get; set; } public bool Muted { get; set; } }
+public sealed class MixerEndpointPreference
+{
+    public string Id { get; set; } = "";
+    public string PhysicalId { get; set; } = "";
+    public string Name { get; set; } = "";
+    public bool HasLevel { get; set; }
+    public float Volume { get; set; } = 1;
+    public bool Muted { get; set; }
+}
+public sealed class MixerSourceSetting
+{
+    public float Volume { get; set; } = 1;
+    public bool Muted { get; set; }
+}
+public sealed class AudioMixerSettings
+{
+    public MixerEndpointPreference Microphone { get; set; } = new();
+    public MixerEndpointPreference Output { get; set; } = new();
+    public Dictionary<string, MixerSourceSetting> Sources { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+    public bool LocalMicrophoneMonitoring { get; set; }
+}
 public sealed class Shortcut
 {
     public string Gesture { get; set; } = "Ctrl+Alt+H";
@@ -89,6 +110,7 @@ public sealed class Settings
     public bool OverlayAlwaysOnTop { get; set; } = true;
     public List<string> HiddenDeviceIds { get; set; } = new();
     public List<string> RemovedDeviceIds { get; set; } = new();
+    public AudioMixerSettings Mixer { get; set; } = new();
     [JsonIgnore] public string RecoveryNotice { get; set; } = "";
     public static string? DataDirectoryOverride { get; set; }
     public static string Folder => DataDirectoryOverride ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "HubTool");
@@ -121,7 +143,8 @@ public sealed class Settings
 
     public void Validate()
     {
-        if (Devices == null || Shortcuts == null || HiddenDeviceIds == null || RemovedDeviceIds == null) throw new JsonException("Collezioni mancanti");
+        if (Devices == null || Shortcuts == null || HiddenDeviceIds == null || RemovedDeviceIds == null || Mixer == null
+            || Mixer.Microphone == null || Mixer.Output == null || Mixer.Sources == null) throw new JsonException("Collezioni mancanti");
         if (Devices.Any(d => d == null || string.IsNullOrEmpty(d.Id) || d.Name == null || d.Kind == null || d.Values == null || d.ControlMemory == null || d.Controls == null || d.CameraProfiles == null
             || d.Values.Any(v => !double.IsFinite(v.Value)) || d.ControlMemory.Any(v => !double.IsFinite(v.Value))
             || d.CameraProfiles.Any(p => p == null || string.IsNullOrWhiteSpace(p.Name) || p.Values == null || p.Values.Values.Any(v => !double.IsFinite(v)))
@@ -141,6 +164,10 @@ public sealed class Settings
             || d.Pending.Audio is { } a && (!float.IsFinite(a.Volume) || a.Volume < 0 || a.Volume > 1))))
             throw new JsonException("Impostazioni in attesa non valide");
         if (Shortcuts.Any(s => s == null || s.Gesture == null || s.Action == null || !double.IsFinite(s.Value))) throw new JsonException("Shortcut non valida");
+        if (Mixer.Sources.Any(s => string.IsNullOrWhiteSpace(s.Key) || s.Value == null || !float.IsFinite(s.Value.Volume)
+            || s.Value.Volume is < 0 or > 1)) throw new JsonException("Mixer audio non valido");
+        if (!float.IsFinite(Mixer.Microphone.Volume) || Mixer.Microphone.Volume is < 0 or > 1
+            || !float.IsFinite(Mixer.Output.Volume) || Mixer.Output.Volume is < 0 or > 1) throw new JsonException("Endpoint mixer non valido");
         if (OverlayLeft.HasValue && !double.IsFinite(OverlayLeft.Value) || OverlayTop.HasValue && !double.IsFinite(OverlayTop.Value)) throw new JsonException("Posizione overlay non valida");
         if (OverlayOrientation is not ("Horizontal" or "Vertical") || !double.IsFinite(OverlayIconSize) || OverlayIconSize is < 42 or > 68
             || !double.IsFinite(OverlayOpacity) || OverlayOpacity is < .6 or > 1) throw new JsonException("Preferenze overlay non valide");

@@ -61,6 +61,22 @@ Check(MainWindow.ToggleControlValue(toggleDevice, "sidetone:enabled:11") == 1,
     "Control shortcuts toggle from off back to on");
 Check(AudioTopologyControls.RequiresVolumeFallback("Altoparlanti (fifine Microphone)")
     && !AudioTopologyControls.RequiresVolumeFallback("Altoparlanti Realtek"), "Fifine sidetone bypasses its ineffective mute node");
+var mixerEndpoints = new[]
+{
+    new MixerEndpoint("new-id", "Cuffie Fifine", "USB\\VID_3142", DataFlow.Render),
+    new MixerEndpoint("other-id", "Altoparlanti", "HDAUDIO\\FUNC_01", DataFlow.Render)
+};
+var mixerPreference = new MixerEndpointPreference { Id = "old-id", PhysicalId = "USB\\VID_3142", Name = "Cuffie Fifine" };
+Check(AudioMixerService.ResolveEndpoint(mixerEndpoints, mixerPreference)?.Id == "new-id"
+    && AudioMixerService.NormalizeSourceKey("Discord", "ignored", false) == "process:discord"
+    && AudioMixerService.NormalizeSourceKey(null, "system", true) == "system-sounds",
+    "Mixer restores endpoints after reconnect and stores application sessions by stable process key");
+var rememberedMixer = new MixerEndpointPreference { Id = "old", PhysicalId = "USB\\SAME", Name = "Old", HasLevel = true, Volume = .42f };
+AudioMixerService.Remember(rememberedMixer, new("new", "Renamed", "USB\\SAME", DataFlow.Render));
+Check(rememberedMixer.HasLevel && rememberedMixer.Volume == .42f
+    && AudioMixerService.IsLikelyVirtual(new("virtual", "Chat Mix (Elgato Virtual Audio)", "", DataFlow.Capture))
+    && !AudioMixerService.IsLikelyVirtual(mixerEndpoints[0]),
+    "Mixer keeps levels across hardware reconnects and excludes virtual mix endpoints from safe defaults");
 Check(StartupManager.BuildCommand(@"C:\Program Files\Hub Tool\HubTool.exe") == "\"C:\\Program Files\\Hub Tool\\HubTool.exe\" --startup",
     "Windows startup command quotes the executable and uses silent startup mode");
 var audioMigration = new Settings
@@ -130,10 +146,17 @@ await RequestApplier.ApplyAsync(audio, target => audio.Volume = target.Volume, (
 restore = DeviceInventory.Merge(devices, [new Device { Id = "audio:one", Connected = true, Volume = .6f }]);
 Check(restore.Count == 0 && audio.Volume == .6f, "Ordinary refresh does not repeatedly enforce restoration");
 
-var state = new Settings { Devices = devices };
+var state = new Settings { Devices = devices, Mixer = new AudioMixerSettings
+{
+    Microphone = new() { Id = "mic", PhysicalId = "USB\\MIC", Name = "Fifine", HasLevel = true, Volume = .72f },
+    Output = new() { Id = "out", PhysicalId = "USB\\OUT", Name = "Headphones" },
+    Sources = new() { ["process:game"] = new() { Volume = .65f, Muted = false } }
+} };
 state.Save();
 var reloaded = Settings.Load();
-Check(reloaded.Devices.Single().Overlay && reloaded.Devices.Single().Volume == .6f, "Settings round trip preserves preferences");
+Check(reloaded.Devices.Single().Overlay && reloaded.Devices.Single().Volume == .6f
+    && reloaded.Mixer.Microphone.Volume == .72f && reloaded.Mixer.Sources["process:game"].Volume == .65f,
+    "Settings round trip preserves device and mixer preferences");
 var forgotten = new Device { Id = "usb:forgotten", Name = "Forgotten", Kind = "USB", Connected = true };
 reloaded.Devices.Add(forgotten);
 using (var forgetting = new DeviceService(reloaded, controlLights: false))
@@ -182,6 +205,24 @@ Check(Settings.Load().Devices.Count == 0 && Directory.GetFiles(Settings.Folder, 
 
 if (args.Contains("--hardware-read"))
 {
+    using (var liveMixer = new AudioMixerService())
+    {
+        var mixerInputs = liveMixer.EnumerateEndpoints(DataFlow.Capture);
+        var mixerOutputs = liveMixer.EnumerateEndpoints(DataFlow.Render);
+        Check(mixerInputs.Count > 0 && mixerOutputs.Count > 0, "Mixer enumerates real Windows capture and playback endpoints");
+        var defaultOutput = liveMixer.GetWindowsDefault(DataFlow.Render);
+        Check(defaultOutput == null || mixerOutputs.Any(e => e.Id == defaultOutput.Id), "Mixer observes the Windows default without changing it");
+        if (defaultOutput != null)
+        {
+            var before = liveMixer.ReadEndpoint(defaultOutput);
+            var mixerState = new AudioMixerSettings();
+            var liveSources = liveMixer.ReadSources(defaultOutput, mixerState, false);
+            var after = liveMixer.ReadEndpoint(defaultOutput);
+            Check(Math.Abs(before.Volume - after.Volume) < .001 && before.Muted == after.Muted,
+                "Mixer discovery is read-only and leaves the physical output unchanged");
+            Check(liveSources.All(s => s.OutputName == defaultOutput.Name), "Every displayed source reports its real selected output route");
+        }
+    }
     var input = InputControls.Enumerate();
     Check(input.Count == 2 && input.All(d => d.Controls.Count > 0), "Windows exposes input preference controls");
     var liveState = new Settings();

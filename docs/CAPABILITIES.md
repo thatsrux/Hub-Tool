@@ -1,10 +1,11 @@
-# Copertura effettiva — 0.6.1
+# Copertura effettiva — 0.7.0
 
 | Categoria | Rilevamento | Controlli diretti | Limiti |
 |---|---|---|---|
 | Plug and Play | Periferiche d'interfaccia fisiche; esclusi CPU, bus, host controller, root hub, nodi HID generici e dispositivi software | Catalogo, icone, categorie e pannello specifico | I nodi interni e virtuali non fanno parte dell'inventario principale |
 | Cuffie / speaker | Endpoint Core Audio attivi + topologia hardware | Volume, mute, dB, singoli canali; eco microfono/sidetone con volume e interruttore quando esposto | EQ, surround e altri DSP proprietari non integrati |
 | Microfoni | Endpoint Core Audio attivi | Volume, mute, dB, singoli canali | Il livello in dB non equivale necessariamente a gain analogico o boost hardware |
+| Mixer audio | Endpoint e sessioni Core Audio attivi | Scelta ingresso/uscita, meter microfono, volume/mute endpoint e singole app, schema del percorso, ripristino per app | Non crea un endpoint virtuale, non elabora la voce e non sposta una sessione già aperta su un altro endpoint; il microfono non viene monitorato nell’uscita |
 | Mouse | PnP + preferenze Windows | Velocità, doppio clic, rotella, scambio pulsanti | Preferenze globali; DPI, polling rate, pulsanti firmware e RGB non integrati |
 | Tastiere | PnP + preferenze Windows | Velocità e ritardo ripetizione | Preferenze globali; rimappatura per dispositivo, macro e RGB non integrati |
 | Monitor | PnP + monitor fisici Windows | Luminosità e contrasto se DDC/CI risponde | Alcuni pannelli interni, dock e driver non espongono questi controlli; WMI brightness non ancora integrata |
@@ -17,7 +18,7 @@
 
 ## Persistenza
 
-Gli ID vengono confrontati senza distinzione maiuscole/minuscole. La disconnessione conserva il record. Un dispositivo dimenticato resta escluso finché l’utente non ripristina l’elenco; una rimozione definitiva blocca stabilmente sia l’ID logico sia quello fisico e cancella le relative shortcut. I profili immagine restano legati al record persistente della singola camera. Un errore di un driver viene segnalato; non viene presentato come successo completo.
+Gli ID vengono confrontati senza distinzione maiuscole/minuscole. La disconnessione conserva il record. Il mixer riconcilia l’endpoint tramite ID fisico o nome e conserva volume/mute delle sorgenti usando una chiave stabile per processo. Un dispositivo dimenticato resta escluso finché l’utente non ripristina l’elenco; una rimozione definitiva blocca stabilmente sia l’ID logico sia quello fisico e cancella le relative shortcut. I profili immagine restano legati al record persistente della singola camera. Un errore di un driver viene segnalato; non viene presentato come successo completo.
 
 ## Estensione
 

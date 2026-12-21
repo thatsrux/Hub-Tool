@@ -2,7 +2,7 @@
 
 Un centro di controllo nativo per Windows: dispositivi, audio e shortcut, con un overlay discreto.
 
-**0.6.1 è una prerelease.** L'elenco riguarda le periferiche d'interfaccia: audio, monitor, tastiere, mouse, videocamere, illuminazione compatibile, stampanti, scanner e hub USB esterni. Non include CPU, bus, controller host o altri nodi interni. La copertura dei controlli è descritta nella [matrice delle capacità](docs/CAPABILITIES.md).
+**0.7.0 è una prerelease.** L'elenco riguarda le periferiche d'interfaccia: audio, monitor, tastiere, mouse, videocamere, illuminazione compatibile, stampanti, scanner e hub USB esterni. Non include CPU, bus, controller host o altri nodi interni. La copertura dei controlli è descritta nella [matrice delle capacità](docs/CAPABILITIES.md).
 
 ## Download
 
@@ -23,6 +23,8 @@ I binari non sono ancora firmati con un certificato Authenticode. Gli hash perme
 - Cercare e filtrare le periferiche d'interfaccia. Ogni tipo ha un'icona vettoriale; interfacce HID generiche, webcam virtuali, stampanti software e duplicati dello stesso scanner vengono esclusi.
 - Conservare i dispositivi scollegati, dimenticare temporaneamente quelli indesiderati oppure rimuoverli definitivamente insieme alle relative shortcut.
 - Regolare volume, mute, canali e livello in dB di cuffie, altoparlanti e microfoni esposti da Core Audio.
+- Usare il Mixer audio per scegliere microfono e uscita fisica, vedere il meter del microfono e regolare volume/mute delle applicazioni presenti nelle sessioni audio Windows.
+- Tenere separato il microfono dall’audio desktop: Hub non crea alcun monitor o loopback del microfono verso l’uscita catturata dalla condivisione schermo.
 - Attivare, disattivare e regolare l'eco microfono/sidetone nelle cuffie quando il driver lo espone nella topologia audio Windows. Sui dispositivi Fifine Hub evita il nodo mute inefficace e usa il livello hardware minimo, ricordando il volume da ripristinare.
 - Regolare velocità puntatore, doppio clic, rotella, pulsante principale e ripetizione tastiera. Queste preferenze Windows sono globali, non per singolo mouse o tastiera.
 - Regolare luminosità e contrasto dei monitor che rispondono alle API DDC/CI.
@@ -46,6 +48,18 @@ I binari non sono ancora firmati con un certificato Authenticode. Gli hash perme
 5. In **Shortcut**, scegli l'azione e la combinazione; un conflitto con un'altra app viene segnalato.
 6. In **Windows**, puoi attivare l’avvio automatico silenzioso. Chiudere la finestra lascia Hub nell'area notifiche; usa **Esci** nel menu dell'icona per terminarlo.
 
+## Mixer audio e Discord
+
+La configurazione base non richiede driver virtuali:
+
+1. Chiudi Elgato Wave Link e disabilita il suo avvio automatico se non vuoi più usarlo.
+2. In **Mixer audio**, scegli `Microfono (fifine Microphone)` e l’uscita fisica delle cuffie, compresa `Altoparlanti (fifine Microphone)` quando è quella esposta da Windows.
+3. Premi **Apri scelta uscita predefinita Windows** e, soltanto se necessario, imposta la stessa uscita fisica. Riavvia giochi/app già aperti perché creino la sessione sul nuovo endpoint.
+4. In Discord scegli direttamente `Microfono (fifine Microphone)` come dispositivo di input. Non scegliere Chat Mix, Stream Mix o un endpoint Wave Link.
+5. Lascia il monitoraggio locale del mixer disattivato: Hub lo mantiene protetto e non invia mai campioni del microfono all’uscita PC.
+
+Le sorgenti elencate mostrano il percorso realmente osservato sull’uscita selezionata. Le preferenze di ogni applicazione vengono riapplicate quando la relativa sessione ricompare. Hub non cambia automaticamente i dispositivi predefiniti Windows e non termina Wave Link: entrambe sono azioni esplicite dell’utente. Un flusso interno non può diventare un ingresso Discord; la versione 0.7.0 non installa né include driver virtuali.
+
 Per le luci monitor, avvia Hub prima di uscire da DX Light. Finché DX Light è aperto, Hub conserva le modifiche senza contendere la periferica; entro circa un secondo dalla sua chiusura applica colore o sync salvati. Dopo il primo passaggio puoi lasciare DX Light chiuso e usare soltanto Hub.
 
 I dati sono in `%LOCALAPPDATA%\HubTool\settings.json`. Nessun account, server, telemetria o aggiornamento automatico in background. Copiare questo file permette un backup manuale. I valori falliti restano separati dallo stato osservato e vengono ritentati al successivo rilevamento. Gli ID hardware possono cambiare reinstallando driver o spostando alcune periferiche di porta.
@@ -54,7 +68,7 @@ I dati sono in `%LOCALAPPDATA%\HubTool\settings.json`. Nessun account, server, t
 
 C# / .NET 8, WPF, NAudio.Wasapi + NAudio.Core 2.2.1, SetupAPI, HID, GDI, AVICap, DirectShow, Core Audio, SystemParametersInfo, API monitor/camera, Shell_NotifyIcon e RegisterHotKey via P/Invoke. Nessun motore browser, cloud per la webcam o dipendenza da Windows Forms. Le licenze delle dipendenze sono in [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md) e `licenses/`.
 
-L'inventario reagisce agli eventi Windows con debounce di 700 ms. Le notifiche volume sono aggregate per 180 ms e aggiornano i binding senza ricreare i pannelli. SetupAPI e DDC vengono interrogati fuori dal thread grafico. La lista usa virtualizzazione e riciclo. Il solo provider luci controlla a intervalli ridotti la disponibilità di DX Light; la cattura GDI 160 × 90 parte esclusivamente con sync attivo. L'overlay collassato non mantiene i moduli grafici. Nessuna immagine o font aggiuntivo: solo geometrie vettoriali e un'icona EXE da 3,7 KB.
+L'inventario reagisce agli eventi Windows con debounce di 700 ms. Le notifiche volume sono aggregate per 180 ms e aggiornano i binding senza ricreare i pannelli. Il meter microfono viene letto soltanto mentre la pagina Mixer è visibile e non avvia una cattura audio. SetupAPI e DDC vengono interrogati fuori dal thread grafico. La lista usa virtualizzazione e riciclo. Il solo provider luci controlla a intervalli ridotti la disponibilità di DX Light; la cattura GDI 160 × 90 parte esclusivamente con sync attivo. L'overlay collassato non mantiene i moduli grafici. Nessuna immagine o font aggiuntivo: solo geometrie vettoriali e un'icona EXE da 3,7 KB.
 
 Campione locale dell’EXE autonomo 0.5 in esecuzione con le impostazioni reali: 20 s, 0,25 s CPU (circa 0,08% della capacità totale del Ryzen 7 7700 a 16 thread), 249 MiB di working set e 158 MiB privati. Cattura e invio frame si fermano quando sync è disattivato; l’anteprima webcam esiste solo mentre la relativa scheda è visibile. Per contenere download e memoria preferire la versione compatta con runtime condiviso. Non vengono forzati GC o tagli del working set. I numeri dipendono da runtime, driver e PC.
 
@@ -66,7 +80,7 @@ Su Windows con SDK .NET 8:
 dotnet build src/HubTool/HubTool.csproj -c Release
 dotnet run --project tests/HubTool.Tests/HubTool.Tests.csproj -c Release
 dotnet run --project tests/HubTool.Tests/HubTool.Tests.csproj -c Release -- --hardware-read
-./scripts/package.ps1 -Version 0.6.1
+./scripts/package.ps1 -Version 0.7.0
 ```
 
 I test ordinari verificano persistenza, protocollo luci, merge dell'inventario, riconnessione, rimozione permanente e comando di avvio senza cambiare hardware. `--hardware-read --sidetone-toggle` prova e ripristina anche il sidetone reale; `--light-write` esegue una scrittura invariata sul controller e va usato con DX Light e Hub chiusi. [Verifica e limiti](docs/VERIFICATION.md).

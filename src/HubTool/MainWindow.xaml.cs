@@ -24,6 +24,9 @@ public partial class MainWindow : Window
     private readonly HashSet<string> pendingAudio = new();
     private readonly MMDeviceEnumerator events = new();
     private readonly Notifications notifications;
+    private readonly AudioMixerService mixer = new();
+    private readonly DispatcherTimer mixerMeterTimer = new() { Interval = TimeSpan.FromMilliseconds(90) };
+    private readonly DispatcherTimer mixerSourcesTimer = new() { Interval = TimeSpan.FromMilliseconds(1500) };
     private TrayIcon? tray;
     private readonly SemaphoreSlim operations = new(1, 1);
     private readonly List<string> shortcutErrors = new();
@@ -32,6 +35,11 @@ public partial class MainWindow : Window
     private IntPtr handle;
     private IntPtr previousForeground;
     private bool updatingOverlaySettings;
+    private bool updatingMixer;
+    private MixerEndpoint? selectedMixerMicrophone;
+    private MixerEndpoint? selectedMixerOutput;
+    private readonly HashSet<string> restoredMixerEndpoints = new(StringComparer.OrdinalIgnoreCase);
+    private string mixerSourcesFingerprint = "";
     private CameraPreviewHost? activeCameraPreview;
 
     private sealed record ActionOption(string Label, string Action, string DeviceId = "", string Control = "");
@@ -72,6 +80,13 @@ public partial class MainWindow : Window
             debounce.Stop(); debounce.Start();
         }));
         debounce.Tick += async (_, _) => { debounce.Stop(); await RunAsync(RefreshCore); };
+        mixerMeterTimer.Tick += (_, _) => UpdateMixerMeter();
+        mixerSourcesTimer.Tick += (_, _) =>
+        {
+            if (MixerTab?.IsSelected != true || Mouse.Captured != null || updatingMixer) return;
+            try { RenderMixerSources(false, true); }
+            catch (Exception ex) { Status.Text = "Mixer audio: " + ex.Message; }
+        };
         Closed += (_, _) => { activeCameraPreview?.Dispose(); activeCameraPreview = null; };
         Loaded += async (_, _) =>
         {
@@ -88,6 +103,8 @@ public partial class MainWindow : Window
                 await Task.Delay(TimeSpan.FromSeconds(12));
             }
             await RunAsync(RefreshCore);
+            mixerMeterTimer.Start();
+            mixerSourcesTimer.Start();
             if (state.OverlayEnabled) ToggleOverlay(false);
             await PreviewCapture.TryCaptureAsync(this);
         };
@@ -97,9 +114,9 @@ public partial class MainWindow : Window
             SaveOverlayPosition();
             state.Save();
             foreach (var id in registered.Keys) Native.UnregisterHotKey(handle, id);
-            debounce.Stop(); audioDebounce.Stop();
+            debounce.Stop(); audioDebounce.Stop(); mixerMeterTimer.Stop(); mixerSourcesTimer.Stop();
             events.UnregisterEndpointNotificationCallback(notifications);
-            events.Dispose(); service.Dispose(); tray?.Dispose(); overlay?.Close();
+            events.Dispose(); mixer.Dispose(); service.Dispose(); tray?.Dispose(); overlay?.Close();
         };
     }
 
@@ -137,7 +154,185 @@ public partial class MainWindow : Window
         if (shortcutErrors.Count > 0) Status.Text += " · " + string.Join("; ", shortcutErrors);
         if (state.RecoveryNotice.Length > 0) Status.Text += " · " + state.RecoveryNotice;
         RenderOverlay();
+        RenderMixer(true);
     }
+
+    private void RenderMixer(bool restoreSaved)
+    {
+        if (MixerMicrophoneChoice == null) return;
+        updatingMixer = true;
+        try
+        {
+            var allMicrophones = mixer.EnumerateEndpoints(DataFlow.Capture).ToList();
+            var allOutputs = mixer.EnumerateEndpoints(DataFlow.Render).ToList();
+            var microphones = allMicrophones.Where(e => !AudioMixerService.IsLikelyVirtual(e)).ToList();
+            var outputs = allOutputs.Where(e => !AudioMixerService.IsLikelyVirtual(e)).ToList();
+            if (microphones.Count == 0) microphones = allMicrophones;
+            if (outputs.Count == 0) outputs = allOutputs;
+            var defaultMicrophone = mixer.GetWindowsDefault(DataFlow.Capture);
+            var defaultOutput = mixer.GetWindowsDefault(DataFlow.Render);
+            selectedMixerMicrophone = AudioMixerService.ResolveEndpoint(microphones, state.Mixer.Microphone)
+                ?? microphones.FirstOrDefault(e => e.Name.Contains("fifine", StringComparison.OrdinalIgnoreCase))
+                ?? (defaultMicrophone != null && !AudioMixerService.IsLikelyVirtual(defaultMicrophone) ? defaultMicrophone : null) ?? microphones.FirstOrDefault();
+            selectedMixerOutput = AudioMixerService.ResolveEndpoint(outputs, state.Mixer.Output)
+                ?? (defaultOutput != null && !AudioMixerService.IsLikelyVirtual(defaultOutput) ? defaultOutput : null) ?? outputs.FirstOrDefault();
+            MixerMicrophoneChoice.ItemsSource = microphones;
+            MixerMicrophoneChoice.SelectedItem = microphones.FirstOrDefault(e => e.Id == selectedMixerMicrophone?.Id);
+            MixerOutputChoice.ItemsSource = outputs;
+            MixerOutputChoice.SelectedItem = outputs.FirstOrDefault(e => e.Id == selectedMixerOutput?.Id);
+            if (selectedMixerMicrophone != null)
+            {
+                AudioMixerService.Remember(state.Mixer.Microphone, selectedMixerMicrophone);
+                RestoreMixerEndpoint(selectedMixerMicrophone, state.Mixer.Microphone, restoreSaved);
+                var input = mixer.ReadEndpoint(selectedMixerMicrophone);
+                MixerMicrophoneVolume.Value = input.Volume * 100; MixerMicrophoneMute.IsChecked = input.Muted;
+                MixerMicrophoneVolumeValue.Text = $"{input.Volume:P0}";
+            }
+            if (selectedMixerOutput != null)
+            {
+                AudioMixerService.Remember(state.Mixer.Output, selectedMixerOutput);
+                RestoreMixerEndpoint(selectedMixerOutput, state.Mixer.Output, restoreSaved);
+                var output = mixer.ReadEndpoint(selectedMixerOutput);
+                MixerOutputVolume.Value = output.Volume * 100; MixerOutputMute.IsChecked = output.Muted;
+                MixerOutputVolumeValue.Text = $"{output.Volume:P0}";
+            }
+            state.Mixer.LocalMicrophoneMonitoring = false;
+            RenderMixerSources(restoreSaved);
+            state.Save();
+        }
+        catch (Exception ex) { Status.Text = "Mixer audio: " + ex.Message; }
+        finally { updatingMixer = false; }
+    }
+
+    private void RenderMixerSources(bool restoreSaved, bool onlyIfChanged = false)
+    {
+        var sources = mixer.ReadSources(selectedMixerOutput, state.Mixer, restoreSaved);
+        var fingerprint = string.Join("|", sources.Select(s => $"{s.Key}:{s.SessionCount}:{s.Volume:0.000}:{s.Muted}"));
+        if (onlyIfChanged && fingerprint == mixerSourcesFingerprint) return;
+        mixerSourcesFingerprint = fingerprint;
+        MixerSources.Children.Clear();
+        MixerEmptySources.Visibility = sources.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+        MixerRouteSummary.Text = selectedMixerOutput == null ? "Nessuna uscita disponibile"
+            : $"{sources.Count} sorgenti su {selectedMixerOutput.Name}";
+        var microphoneName = selectedMixerMicrophone?.Name ?? "Microfono scelto";
+        var outputName = selectedMixerOutput?.Name ?? "Uscita scelta";
+        MixerPathSummary.Text = $"Percorso: Gioco / app → {outputName} → cuffie + audio condivisione\n{microphoneName} → Discord → spettatore (mai in {outputName})";
+        MixerWaveLinkWarning.Visibility = sources.Any(s => s.Key.Contains("wavelink", StringComparison.OrdinalIgnoreCase)
+            || s.Name.Contains("WaveLink", StringComparison.OrdinalIgnoreCase) || s.Name.Contains("Wave Link", StringComparison.OrdinalIgnoreCase))
+            ? Visibility.Visible : Visibility.Collapsed;
+        foreach (var source in sources)
+        {
+            var card = new Border { Background = (Brush)FindResource("PanelRaised"), BorderBrush = (Brush)FindResource("Line"),
+                BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(11), Padding = new Thickness(13, 10, 13, 10), Margin = new Thickness(0, 4, 0, 4) };
+            var stack = new StackPanel(); card.Child = stack;
+            var title = new DockPanel();
+            var mute = new CheckBox { Content = "Mute", IsChecked = source.Muted, Tag = source, VerticalAlignment = VerticalAlignment.Center };
+            DockPanel.SetDock(mute, Dock.Right); title.Children.Add(mute);
+            title.Children.Add(new TextBlock { Text = source.Name + (source.SessionCount > 1 ? $" ({source.SessionCount})" : ""), FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center });
+            stack.Children.Add(title);
+            stack.Children.Add(new TextBlock { Text = "→ " + source.OutputName + " → condivisione schermo", Foreground = (Brush)FindResource("Muted"), FontSize = 10, Margin = new Thickness(0, 3, 0, 1) });
+            var value = new TextBlock { Text = $"{source.Volume:P0}", Foreground = (Brush)FindResource("Accent"), HorizontalAlignment = HorizontalAlignment.Right };
+            stack.Children.Add(value);
+            var slider = new Slider { Minimum = 0, Maximum = 100, TickFrequency = 1, Value = source.Volume * 100, Tag = source };
+            var applying = false;
+            slider.ValueChanged += (_, _) =>
+            {
+                value.Text = $"{slider.Value / 100:P0}";
+                if (updatingMixer || applying || selectedMixerOutput == null || Mouse.LeftButton == MouseButtonState.Pressed) return;
+                applying = true;
+                try { SetMixerSource(source.Key, (float)(slider.Value / 100), mute.IsChecked == true); } finally { applying = false; }
+            };
+            slider.AddHandler(Thumb.DragCompletedEvent, new DragCompletedEventHandler((_, _) =>
+                SetMixerSource(source.Key, (float)(slider.Value / 100), mute.IsChecked == true)));
+            slider.PreviewMouseLeftButtonUp += (_, _) => SetMixerSource(source.Key, (float)(slider.Value / 100), mute.IsChecked == true);
+            mute.Click += (_, _) => SetMixerSource(source.Key, (float)(slider.Value / 100), mute.IsChecked == true);
+            stack.Children.Add(slider);
+            var meter = new ProgressBar { Minimum = 0, Maximum = 100, Value = source.Peak * 100, Height = 4, Foreground = (Brush)FindResource("Accent2"), Background = (Brush)FindResource("Line") };
+            stack.Children.Add(meter); MixerSources.Children.Add(card);
+        }
+    }
+
+    private void RestoreMixerEndpoint(MixerEndpoint endpoint, MixerEndpointPreference preference, bool restoreSaved)
+    {
+        if (restoreSaved && preference.HasLevel && restoredMixerEndpoints.Add(endpoint.Id))
+            mixer.SetEndpoint(endpoint, preference.Volume, preference.Muted);
+    }
+
+    private void SetMixerSource(string key, float volume, bool muted)
+    {
+        if (selectedMixerOutput == null) return;
+        mixer.SetSource(selectedMixerOutput, key, volume, muted);
+        state.Mixer.Sources[key] = new() { Volume = volume, Muted = muted };
+        state.Save();
+    }
+
+    private void UpdateMixerMeter()
+    {
+        if (MixerTab?.IsSelected != true || updatingMixer) return;
+        var peak = mixer.ReadMicrophonePeak(selectedMixerMicrophone);
+        MixerMicrophoneMeter.Value = peak * 100;
+        MixerMicrophoneValue.Text = $"{peak:P0}";
+    }
+
+    private void MixerEndpointChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (updatingMixer || mixer == null) return;
+        updatingMixer = true;
+        try
+        {
+            if (MixerMicrophoneChoice.SelectedItem is MixerEndpoint microphone)
+            {
+                selectedMixerMicrophone = microphone; AudioMixerService.Remember(state.Mixer.Microphone, microphone);
+                var input = mixer.ReadEndpoint(microphone); MixerMicrophoneVolume.Value = input.Volume * 100; MixerMicrophoneMute.IsChecked = input.Muted;
+            }
+            if (MixerOutputChoice.SelectedItem is MixerEndpoint output)
+            {
+                selectedMixerOutput = output; AudioMixerService.Remember(state.Mixer.Output, output);
+                var current = mixer.ReadEndpoint(output); MixerOutputVolume.Value = current.Volume * 100; MixerOutputMute.IsChecked = current.Muted;
+                mixer.ForgetRestoredSessions(); RenderMixerSources(true);
+            }
+            state.Save();
+        }
+        catch (Exception ex) { Status.Text = "Mixer audio: " + ex.Message; }
+        finally { updatingMixer = false; }
+    }
+
+    private void MixerMicrophoneVolumeChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
+    {
+        if (MixerMicrophoneVolumeValue != null) MixerMicrophoneVolumeValue.Text = $"{e.NewValue / 100:P0}";
+        if (updatingMixer || selectedMixerMicrophone == null || Mouse.LeftButton == MouseButtonState.Pressed) return;
+        mixer.SetEndpoint(selectedMixerMicrophone, (float)(e.NewValue / 100), MixerMicrophoneMute.IsChecked == true);
+        RememberMixerLevel(state.Mixer.Microphone, (float)(e.NewValue / 100), MixerMicrophoneMute.IsChecked == true);
+    }
+    private void MixerMicrophoneVolumeReleased(object sender, MouseButtonEventArgs e)
+    {
+        if (!updatingMixer && selectedMixerMicrophone != null) { var volume = (float)(MixerMicrophoneVolume.Value / 100); mixer.SetEndpoint(selectedMixerMicrophone, volume, MixerMicrophoneMute.IsChecked == true); RememberMixerLevel(state.Mixer.Microphone, volume, MixerMicrophoneMute.IsChecked == true); }
+    }
+    private void MixerOutputVolumeChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
+    {
+        if (MixerOutputVolumeValue != null) MixerOutputVolumeValue.Text = $"{e.NewValue / 100:P0}";
+        if (updatingMixer || selectedMixerOutput == null || Mouse.LeftButton == MouseButtonState.Pressed) return;
+        mixer.SetEndpoint(selectedMixerOutput, (float)(e.NewValue / 100), MixerOutputMute.IsChecked == true);
+        RememberMixerLevel(state.Mixer.Output, (float)(e.NewValue / 100), MixerOutputMute.IsChecked == true);
+    }
+    private void MixerOutputVolumeReleased(object sender, MouseButtonEventArgs e)
+    {
+        if (!updatingMixer && selectedMixerOutput != null) { var volume = (float)(MixerOutputVolume.Value / 100); mixer.SetEndpoint(selectedMixerOutput, volume, MixerOutputMute.IsChecked == true); RememberMixerLevel(state.Mixer.Output, volume, MixerOutputMute.IsChecked == true); }
+    }
+    private void MixerMicrophoneMuteChanged(object sender, RoutedEventArgs e)
+    {
+        if (!updatingMixer && selectedMixerMicrophone != null) { var volume = (float)(MixerMicrophoneVolume.Value / 100); mixer.SetEndpoint(selectedMixerMicrophone, volume, MixerMicrophoneMute.IsChecked == true); RememberMixerLevel(state.Mixer.Microphone, volume, MixerMicrophoneMute.IsChecked == true); }
+    }
+    private void MixerOutputMuteChanged(object sender, RoutedEventArgs e)
+    {
+        if (!updatingMixer && selectedMixerOutput != null) { var volume = (float)(MixerOutputVolume.Value / 100); mixer.SetEndpoint(selectedMixerOutput, volume, MixerOutputMute.IsChecked == true); RememberMixerLevel(state.Mixer.Output, volume, MixerOutputMute.IsChecked == true); }
+    }
+    private void RememberMixerLevel(MixerEndpointPreference preference, float volume, bool muted)
+    {
+        preference.HasLevel = true; preference.Volume = volume; preference.Muted = muted; state.Save();
+    }
+    private void RefreshMixerClick(object sender, RoutedEventArgs e) => RenderMixerSources(true);
+    private void OpenSoundSettings(object sender, RoutedEventArgs e) => Launch("ms-settings:sound");
 
     private void RenderList()
     {

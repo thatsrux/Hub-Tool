@@ -29,6 +29,32 @@
      <Border Grid.Column="1" Style="{StaticResource SectionCard}"><ScrollViewer VerticalScrollBarVisibility="Auto"><StackPanel x:Name="Details"/></ScrollViewer></Border>
     </Grid>
    </Grid></TabItem>
+   <TabItem x:Name="MixerTab" Header="Mixer audio"><Grid Margin="0,14,0,0"><Grid.ColumnDefinitions><ColumnDefinition Width="390"/><ColumnDefinition/></Grid.ColumnDefinitions>
+    <Border Style="{StaticResource SectionCard}" Margin="0,0,14,0"><ScrollViewer VerticalScrollBarVisibility="Auto"><StackPanel>
+     <TextBlock Text="Percorsi separati" Style="{StaticResource SectionTitle}"/><TextBlock Text="Hub controlla l’audio delle app, ma non copia mai il microfono nell’uscita. Discord può quindi acquisire il Fifine una sola volta dalla chat vocale." Style="{StaticResource Hint}" Margin="0,4,0,16"/>
+     <TextBlock Text="Microfono per Discord"/><ComboBox x:Name="MixerMicrophoneChoice" DisplayMemberPath="Name" SelectionChanged="MixerEndpointChanged" AutomationProperties.Name="Microfono mixer"/>
+     <DockPanel Margin="4,7,4,0"><TextBlock x:Name="MixerMicrophoneValue" DockPanel.Dock="Right" Foreground="{StaticResource Accent}" Text="0%"/><TextBlock Text="Livello in tempo reale"/></DockPanel>
+     <ProgressBar x:Name="MixerMicrophoneMeter" Minimum="0" Maximum="100" Height="12" Margin="4,8,4,13" Foreground="{StaticResource Accent}" Background="#24374D"/>
+     <CheckBox x:Name="MixerMicrophoneMute" Content="Mute microfono" Click="MixerMicrophoneMuteChanged"/>
+     <DockPanel Margin="4,9,4,0"><TextBlock x:Name="MixerMicrophoneVolumeValue" DockPanel.Dock="Right" Foreground="{StaticResource Accent}"/><TextBlock Text="Volume microfono"/></DockPanel>
+     <Slider x:Name="MixerMicrophoneVolume" Minimum="0" Maximum="100" TickFrequency="1" ValueChanged="MixerMicrophoneVolumeChanged" PreviewMouseLeftButtonUp="MixerMicrophoneVolumeReleased"/>
+     <Separator Margin="0,15" Background="#304155"/>
+     <TextBlock Text="Uscita fisica per PC e condivisione"/><ComboBox x:Name="MixerOutputChoice" DisplayMemberPath="Name" SelectionChanged="MixerEndpointChanged" AutomationProperties.Name="Uscita mixer"/>
+     <CheckBox x:Name="MixerOutputMute" Content="Mute uscita" Click="MixerOutputMuteChanged"/>
+     <DockPanel Margin="4,9,4,0"><TextBlock x:Name="MixerOutputVolumeValue" DockPanel.Dock="Right" Foreground="{StaticResource Accent}"/><TextBlock Text="Volume uscita"/></DockPanel>
+     <Slider x:Name="MixerOutputVolume" Minimum="0" Maximum="100" TickFrequency="1" ValueChanged="MixerOutputVolumeChanged" PreviewMouseLeftButtonUp="MixerOutputVolumeReleased"/>
+     <Button Content="Apri scelta uscita predefinita Windows" Click="OpenSoundSettings" HorizontalAlignment="Left"/>
+     <TextBlock Text="Hub non cambia i dispositivi predefiniti automaticamente. Seleziona qui l’uscita da controllare; per instradare nuove app su di essa, impostala esplicitamente in Windows e riavvia le app già aperte." Style="{StaticResource Hint}" Margin="4,4,4,12"/>
+     <Border Background="#102A2B" BorderBrush="#39776E" BorderThickness="1" CornerRadius="10" Padding="12"><StackPanel><TextBlock Text="Monitoraggio microfono disattivato" Foreground="{StaticResource Accent}" FontWeight="SemiBold"/><TextBlock Text="Fifine → Discord chat soltanto. Nessun Fifine → uscita PC. Questa protezione evita la seconda voce nella condivisione schermo." Style="{StaticResource Hint}" Margin="0,5,0,0"/></StackPanel></Border>
+    </StackPanel></ScrollViewer></Border>
+    <Border Grid.Column="1" Style="{StaticResource SectionCard}"><ScrollViewer VerticalScrollBarVisibility="Auto"><StackPanel>
+     <DockPanel><Button DockPanel.Dock="Right" Content="Aggiorna sorgenti" Click="RefreshMixerClick" Padding="12,7"/><StackPanel><TextBlock Text="Sorgenti audio del PC" Style="{StaticResource SectionTitle}"/><TextBlock x:Name="MixerRouteSummary" Style="{StaticResource Hint}"/></StackPanel></DockPanel>
+     <Border Margin="0,13,0,10" Background="#111D2C" BorderBrush="#30445B" BorderThickness="1" CornerRadius="10" Padding="12"><TextBlock x:Name="MixerPathSummary" TextWrapping="Wrap"/></Border>
+     <Border x:Name="MixerWaveLinkWarning" Visibility="Collapsed" Margin="0,0,0,10" Background="#35251A" BorderBrush="#A86D37" BorderThickness="1" CornerRadius="10" Padding="12"><TextBlock Text="Wave Link è ancora in esecuzione su questa uscita. Chiudilo per evitare che continui a reinserire il microfono nel mix condiviso; Hub Tool non termina processi esterni automaticamente." TextWrapping="Wrap" Foreground="#FFD2A8"/></Border>
+     <StackPanel x:Name="MixerSources"/>
+     <TextBlock x:Name="MixerEmptySources" Text="Avvia un’app che riproduce audio per visualizzarla qui." Style="{StaticResource Hint}" Margin="4,18"/>
+    </StackPanel></ScrollViewer></Border>
+   </Grid></TabItem>
    <TabItem Header="Shortcut"><Grid Margin="0,14,0,0"><Grid.ColumnDefinitions><ColumnDefinition Width="440"/><ColumnDefinition/></Grid.ColumnDefinitions>
     <Border Style="{StaticResource SectionCard}" Margin="0,0,14,0"><ScrollViewer VerticalScrollBarVisibility="Auto"><StackPanel>
      <TextBlock Text="Nuova shortcut" Style="{StaticResource SectionTitle}"/><TextBlock Text="Combinazione" Margin="0,16,0,0"/><TextBox x:Name="Gesture" Text="Ctrl+Alt+M" AutomationProperties.Name="Combinazione shortcut"/>
